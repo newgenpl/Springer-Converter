@@ -1,124 +1,141 @@
 <!DOCTYPE html>
 <html>
 <head>
-    <title>Springer A++ XML Converter</title>
-    <script defer src="https://pyscript.net/latest/pyscript.js"></script>
-    <link rel="stylesheet" href="https://pyscript.net/latest/pyscript.css" />
+    <meta charset="utf-8">
+    <title>Springer A++ Converter</title>
+    <!-- Loading the PyScript engine -->
+    <link rel="stylesheet" href="https://pyscript.net/releases/2024.1.1/core.css" />
+    <script type="module" src="https://pyscript.net/releases/2024.1.1/core.js"></script>
     <style>
-        body { font-family: sans-serif; margin: 20px; background: #f4f4f9; }
-        .container { border: 1px solid #ccc; padding: 20px; background: white; border-radius: 8px; max-width: 800px; margin: auto; }
-        .status { padding: 10px; margin-top: 10px; border-radius: 4px; }
-        .missing { color: #721c24; background: #f8d7da; border: 1px solid #f5c6cb; }
-        .found { color: #155724; background: #d4edda; border: 1px solid #c3e6cb; }
-        button { padding: 10px 20px; cursor: pointer; background: #007bff; color: white; border: none; border-radius: 4px; }
-        input { margin: 10px 0; }
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; margin: 40px; background: #eceff1; color: #333; }
+        .container { border-radius: 12px; box-shadow: 0 4px 15px rgba(0,0,0,0.1); background: white; padding: 30px; max-width: 700px; margin: auto; }
+        h2 { color: #005a9c; border-bottom: 2px solid #eee; padding-bottom: 10px; }
+        .file-group { margin-bottom: 20px; padding: 15px; border: 1px dashed #bbb; border-radius: 8px; }
+        label { font-weight: bold; display: block; margin-bottom: 5px; }
+        #convert_btn { background: #0078d4; color: white; border: none; padding: 12px 25px; border-radius: 5px; font-size: 16px; cursor: pointer; width: 100%; transition: 0.3s; }
+        #convert_btn:disabled { background: #ccc; cursor: wait; }
+        .report-box { margin-top: 20px; padding: 15px; border-radius: 5px; display: none; }
+        .missing { background: #ffebee; color: #c62828; border: 1px solid #ef9a9a; }
+        .success { background: #e8f5e9; color: #2e7d32; border: 1px solid #a5d6a7; }
+        #loading_msg { color: #f57c00; font-weight: bold; text-align: center; }
     </style>
-    <py-config>
-        packages = ["python-docx", "lxml"]
-    </py-config>
 </head>
 <body>
 
 <div class="container">
     <h2>Springer A++ XML Converter</h2>
     
-    <label>1. Select Jobsheet.xml:</label><br>
-    <input type="file" id="jobsheet_file" accept=".xml"><br>
+    <div id="loading_msg">⏳ System Loading... Please wait (Approx 30 seconds)</div>
 
-    <label>2. Select Word Docx:</label><br>
-    <input type="file" id="docx_file" accept=".docx"><br>
+    <div class="file-group">
+        <label>Step 1: Upload Jobsheet.xml</label>
+        <input type="file" id="jobsheet_file" accept=".xml">
+    </div>
 
-    <button py-click="process_files" id="convert_btn">Analyze & Convert</button>
+    <div class="file-group">
+        <label>Step 2: Upload Word File (.docx)</label>
+        <input type="file" id="docx_file" accept=".docx">
+    </div>
 
-    <div id="report_area" class="status"></div>
-    <div id="download_area" style="margin-top:20px;"></div>
+    <button id="convert_btn" disabled>Wait for System to Load...</button>
+
+    <div id="report_area" class="report-box"></div>
+    <div id="download_area" style="text-align: center; margin-top: 20px;"></div>
 </div>
 
-<py-script>
+<script type="py" config='{"packages": ["python-docx", "lxml"]}'>
 import asyncio
 from js import document, Uint8Array, window, File, Blob
 from docx import Document
 from lxml import etree
 import io
 
+# Enable the button once the environment is ready
+btn = document.getElementById("convert_btn")
+btn.disabled = False
+btn.innerHTML = "Analyze & Convert"
+document.getElementById("loading_msg").style.display = "none"
+
 async def process_files(event):
     report = document.getElementById("report_area")
-    download_area = document.getElementById("download_area")
-    report.innerHTML = "Processing..."
+    dl_area = document.getElementById("download_area")
     
-    # 1. Read Jobsheet
+    # Reset UI
+    report.style.display = "none"
+    dl_area.innerHTML = ""
+    
     js_input = document.getElementById("jobsheet_file").files.item(0)
     docx_input = document.getElementById("docx_file").files.item(0)
     
     if not js_input or not docx_input:
-        report.innerHTML = "❌ Please select both files."
+        window.alert("Please select both files first!")
         return
 
-    # Extract Jobsheet metadata
-    js_arraybuf = await js_input.arrayBuffer()
-    js_bytes = js_arraybuf.to_py().tobytes()
-    js_tree = etree.fromstring(js_bytes)
-    doi = js_tree.findtext(".//DOI") or "10.1007/placeholder"
-    
-    # 2. Read Docx
-    docx_arraybuf = await docx_input.arrayBuffer()
-    docx_bytes = docx_arraybuf.to_py().tobytes()
-    doc = Document(io.BytesIO(docx_bytes))
-    
-    # 3. Style Analysis & Mapping
-    allowed_styles = ["HeadA", "HeadB", "Para", "ParaInd", "List", "Item"]
-    found_styles = set()
-    missing_styles = set()
+    # 1. Parse Jobsheet
+    js_buffer = await js_input.arrayBuffer()
+    js_tree = etree.fromstring(js_buffer.to_py().tobytes())
+    doi = js_tree.findtext(".//DOI") or "10.1007/not-found"
+
+    # 2. Parse Docx
+    docx_buffer = await docx_input.arrayBuffer()
+    doc = Document(io.BytesIO(docx_buffer.to_py().tobytes()))
+
+    # 3. Process Content & Check Styles
+    allowed = ["HeadA", "HeadB", "Para", "ParaInd", "List", "Item"]
+    missing = set()
     
     root = etree.Element("Article")
+    header = etree.SubElement(root, "Header")
+    etree.SubElement(header, "DOI").text = doi
     body = etree.SubElement(root, "Body")
-    
-    for para in doc.paragraphs:
-        s_name = para.style.name
-        text = para.text.strip()
-        if not text: continue
+
+    for p in doc.paragraphs:
+        if not p.text.strip(): continue
         
-        found_styles.add(s_name)
-        
-        if s_name == "HeadA":
+        style = p.style.name
+        if style == "HeadA":
             sec = etree.SubElement(body, "Section1")
-            etree.SubElement(sec, "Heading").text = text
-        elif s_name == "HeadB":
+            etree.SubElement(sec, "Heading").text = p.text
+        elif style == "HeadB":
             sec = etree.SubElement(body, "Section2")
-            etree.SubElement(sec, "Heading").text = text
-        elif s_name == "Para":
-            etree.SubElement(body, "Para").text = text
-        elif s_name == "ParaInd":
-            etree.SubElement(body, "Para", Type="Indent").text = text
-        elif s_name in ["List", "Item"]:
+            etree.SubElement(sec, "Heading").text = p.text
+        elif style == "Para":
+            etree.SubElement(body, "Para").text = p.text
+        elif style == "ParaInd":
+            etree.SubElement(body, "Para", Type="Indent").text = p.text
+        elif style in ["List", "Item"]:
             item = etree.SubElement(body, "Item")
-            etree.SubElement(item, "Para").text = text
+            etree.SubElement(item, "Para").text = p.text
         else:
-            missing_styles.add(s_name)
-            # Default fallback
-            etree.SubElement(body, "Para").text = text
+            missing.add(style)
+            etree.SubElement(body, "Para").text = p.text
 
-    # Show Style Report
-    report_html = "<b>Style Analysis:</b><br>"
-    if missing_styles:
-        report_html += f"<div class='missing'>⚠️ Unmapped Styles found: {', '.join(missing_styles)}</div>"
+    # 4. Show Report
+    report.style.display = "block"
+    if missing:
+        report.className = "report-box missing"
+        report.innerHTML = f"<b>⚠️ Missing Styles:</b> {', '.join(missing)}<br><small>These were converted as standard paragraphs.</small>"
     else:
-        report_html += "<div class='found'>✅ All styles correctly mapped to Springer A++</div>"
-    report.innerHTML = report_html
+        report.className = "report-box success"
+        report.innerHTML = "<b>✅ Success:</b> All styles mapped correctly to Springer A++."
 
-    # 4. Create Download
-    xml_str = etree.tostring(root, pretty_print=True, xml_declaration=True, encoding="UTF-8")
-    
-    # JavaScript logic to trigger download
-    blob = Blob.new([xml_str], {type: "application/xml"})
+    # 5. Create Download Link
+    xml_out = etree.tostring(root, pretty_print=True, xml_declaration=True, encoding="UTF-8")
+    blob = Blob.new([xml_out], {type: "application/xml"})
     url = window.URL.createObjectURL(blob)
+    
     link = document.createElement("a")
     link.href = url
     link.download = "output.xml"
-    link.innerHTML = "Click here to download output.xml"
-    download_area.innerHTML = ""
-    download_area.appendChild(link)
+    link.className = "download-link"
+    link.innerHTML = "<b>Step 3: Download output.xml</b>"
+    link.style = "color: #0078d4; text-decoration: underline; cursor: pointer; font-size: 18px;"
+    dl_area.appendChild(link)
 
-</py-script>
+# Attach function to button
+from pyodide.ffi import create_proxy
+btn.onclick = create_proxy(process_files)
+</script>
+
 </body>
 </html>
