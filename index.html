@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Springer A++ XML Converter</title>
+    <script defer src="https://pyscript.net/latest/pyscript.js"></script>
+    <link rel="stylesheet" href="https://pyscript.net/latest/pyscript.css" />
+    <style>
+        body { font-family: sans-serif; margin: 20px; background: #f4f4f9; }
+        .container { border: 1px solid #ccc; padding: 20px; background: white; border-radius: 8px; max-width: 800px; margin: auto; }
+        .status { padding: 10px; margin-top: 10px; border-radius: 4px; }
+        .missing { color: #721c24; background: #f8d7da; border: 1px solid #f5c6cb; }
+        .found { color: #155724; background: #d4edda; border: 1px solid #c3e6cb; }
+        button { padding: 10px 20px; cursor: pointer; background: #007bff; color: white; border: none; border-radius: 4px; }
+        input { margin: 10px 0; }
+    </style>
+    <py-config>
+        packages = ["python-docx", "lxml"]
+    </py-config>
+</head>
+<body>
+
+<div class="container">
+    <h2>Springer A++ XML Converter</h2>
+    
+    <label>1. Select Jobsheet.xml:</label><br>
+    <input type="file" id="jobsheet_file" accept=".xml"><br>
+
+    <label>2. Select Word Docx:</label><br>
+    <input type="file" id="docx_file" accept=".docx"><br>
+
+    <button py-click="process_files" id="convert_btn">Analyze & Convert</button>
+
+    <div id="report_area" class="status"></div>
+    <div id="download_area" style="margin-top:20px;"></div>
+</div>
+
+<py-script>
+import asyncio
+from js import document, Uint8Array, window, File, Blob
+from docx import Document
+from lxml import etree
+import io
+
+async def process_files(event):
+    report = document.getElementById("report_area")
+    download_area = document.getElementById("download_area")
+    report.innerHTML = "Processing..."
+    
+    # 1. Read Jobsheet
+    js_input = document.getElementById("jobsheet_file").files.item(0)
+    docx_input = document.getElementById("docx_file").files.item(0)
+    
+    if not js_input or not docx_input:
+        report.innerHTML = "❌ Please select both files."
+        return
+
+    # Extract Jobsheet metadata
+    js_arraybuf = await js_input.arrayBuffer()
+    js_bytes = js_arraybuf.to_py().tobytes()
+    js_tree = etree.fromstring(js_bytes)
+    doi = js_tree.findtext(".//DOI") or "10.1007/placeholder"
+    
+    # 2. Read Docx
+    docx_arraybuf = await docx_input.arrayBuffer()
+    docx_bytes = docx_arraybuf.to_py().tobytes()
+    doc = Document(io.BytesIO(docx_bytes))
+    
+    # 3. Style Analysis & Mapping
+    allowed_styles = ["HeadA", "HeadB", "Para", "ParaInd", "List", "Item"]
+    found_styles = set()
+    missing_styles = set()
+    
+    root = etree.Element("Article")
+    body = etree.SubElement(root, "Body")
+    
+    for para in doc.paragraphs:
+        s_name = para.style.name
+        text = para.text.strip()
+        if not text: continue
+        
+        found_styles.add(s_name)
+        
+        if s_name == "HeadA":
+            sec = etree.SubElement(body, "Section1")
+            etree.SubElement(sec, "Heading").text = text
+        elif s_name == "HeadB":
+            sec = etree.SubElement(body, "Section2")
+            etree.SubElement(sec, "Heading").text = text
+        elif s_name == "Para":
+            etree.SubElement(body, "Para").text = text
+        elif s_name == "ParaInd":
+            etree.SubElement(body, "Para", Type="Indent").text = text
+        elif s_name in ["List", "Item"]:
+            item = etree.SubElement(body, "Item")
+            etree.SubElement(item, "Para").text = text
+        else:
+            missing_styles.add(s_name)
+            # Default fallback
+            etree.SubElement(body, "Para").text = text
+
+    # Show Style Report
+    report_html = "<b>Style Analysis:</b><br>"
+    if missing_styles:
+        report_html += f"<div class='missing'>⚠️ Unmapped Styles found: {', '.join(missing_styles)}</div>"
+    else:
+        report_html += "<div class='found'>✅ All styles correctly mapped to Springer A++</div>"
+    report.innerHTML = report_html
+
+    # 4. Create Download
+    xml_str = etree.tostring(root, pretty_print=True, xml_declaration=True, encoding="UTF-8")
+    
+    # JavaScript logic to trigger download
+    blob = Blob.new([xml_str], {type: "application/xml"})
+    url = window.URL.createObjectURL(blob)
+    link = document.createElement("a")
+    link.href = url
+    link.download = "output.xml"
+    link.innerHTML = "Click here to download output.xml"
+    download_area.innerHTML = ""
+    download_area.appendChild(link)
+
+</py-script>
+</body>
+</html>
